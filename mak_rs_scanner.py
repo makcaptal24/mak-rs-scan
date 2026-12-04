@@ -283,6 +283,38 @@ def _html_table(df, tid, search=False):
     return f'{box}<div class="card"><table id="{tid}"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
+SHARE_CSS = """
+.share{background:#fff;border-bottom:1px solid #e6edf0;padding:8px 28px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;color:#5a6b74}
+.share button{border:0;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;color:#fff;background:#034a63}
+.share button.wa{background:#1fa855}.share button.cp{background:#c4742c}
+.share button:hover{opacity:.88}
+@media print{.share{display:none}}
+.disc{max-width:1180px;margin:22px auto 0;padding:14px 18px;background:#fff;border-left:5px solid #c4742c;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.08);font-size:12.5px;color:#4a5b64}
+.disc ul{margin:6px 0 0;padding-left:20px}.disc li{margin:3px 0}
+"""
+
+SHARE_HTML = """<div class="share"><span>Share this page:</span>
+<button type="button" id="sh_native" onclick="shareNative()">Share</button>
+<button type="button" class="wa" onclick="shareWA()">WhatsApp</button>
+<button type="button" class="cp" id="sh_copy" onclick="shareCopy()">Copy link</button></div>"""
+
+SHARE_JS = """
+var SH_TXT="MAK Capital | Relative Strength Scan: sectors and stocks outperforming the Nifty 500. For information only, not advice.";
+function shUrl(){return location.href.split('#')[0].split('?')[0];}
+function shareWA(){window.open("https://wa.me/?text="+encodeURIComponent(SH_TXT+" "+shUrl()),"_blank");}
+function shareNative(){
+  if(navigator.share){navigator.share({title:"MAK Capital | RS Scan",text:SH_TXT,url:shUrl()}).catch(function(){});}
+  else{shareWA();}
+}
+function shareCopy(){
+  var b=document.getElementById("sh_copy"),u=shUrl();
+  function done(){b.textContent="Link copied \u2713";setTimeout(function(){b.textContent="Copy link";},2000);}
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(u).then(done,function(){fb();});}else{fb();}
+  function fb(){var t=document.createElement("textarea");t.value=u;document.body.appendChild(t);t.select();try{document.execCommand("copy");done();}catch(e){window.prompt("Copy this link:",u);}document.body.removeChild(t);}
+}
+"""
+
+
 def logo_html():
     """Your logo as an <img> built into the page itself (so the page works anywhere, even as a WhatsApp file)."""
     for folder in (os.getcwd(), os.path.dirname(os.path.abspath(__file__))):
@@ -302,10 +334,11 @@ def write_html(path, sec_show, strongest, emerging, top_show, all_show, n_univer
     dl = (f'<br><a href="{xlsx_href}" style="color:#034a63">Download Excel</a>' if xlsx_href else "")
     page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>MAK Capital - RS Scan vs {BENCH_NAME}</title>
-<style>{HTML_CSS}</style></head><body>
+<style>{HTML_CSS}{SHARE_CSS}</style></head><body>
 <div class="band">{brand}
 <div class="meta"><b>Relative Strength Scan vs {BENCH_NAME}</b><br>Data up to {last_day:%d %b %Y} &middot; {n_universe} stocks scanned<br>Updated {stamp}</div></div>
 <div class="sign">Mandarr A Kashikar | MAK Capital</div>
+{SHARE_HTML}
 <main>
 <h2>Sectors ranked by {L2}D RS</h2>
 <p class="note">Green = strong (80 or more), red = weak (below 39). &#9733; = emerging ({L2}D at least {EMG_SHORT_MIN:.0f}, {L4}D at most {EMG_LONG_MAX:.0f}). Rank chg = places moved in the last {LOOKBACK} bars. Click any heading to sort.</p>
@@ -321,8 +354,17 @@ def write_html(path, sec_show, strongest, emerging, top_show, all_show, n_univer
 <h2>All stocks</h2>
 {_html_table(all_show, "t_all", search=True)}
 </main>
-<footer>A screening tool, not a recommendation. Confirm every name on the chart before acting.<br>MAK Capital | Growing Wealth Together{dl}</footer>
-<script>{HTML_JS}</script></body></html>"""
+<div class="disc"><b>Important:</b>
+<ul>
+<li>This page is a screening tool for information only. It is not a buy, sell or hold recommendation.</li>
+<li>Relative strength shows what has already happened. It does not predict what will happen next.</li>
+<li>A stock appearing here does not mean it suits your goals or risk level. Please consult your own financial advisor before acting on any name.</li>
+<li>Data comes from public sources (end of day) and can have delays or errors. Sector tags are MAK Capital's own classification.</li>
+<li>Investments in securities markets are subject to market risk. Past performance does not guarantee future results.</li>
+<li>Mandarr A Kashikar is not a SEBI registered investment advisor.</li>
+</ul></div>
+<footer>MAK Capital | Growing Wealth Together{dl}</footer>
+<script>{HTML_JS}{SHARE_JS}</script></body></html>"""
     with open(path, "w", encoding="utf-8") as f:
         f.write(page)
 
