@@ -33,6 +33,10 @@ EMG_LONG_MAX = 65.0          # ... and 123D RS at most this
 MIN_LEADER_RS = 50.0         # a stock must have at least this 21D RS to be called a leader
 TOP_SECTORS = 5              # how many top sector families to show leaders for
 STOCKS_PER_SECTOR = 3        # leaders listed per sector
+WATCH_PER_PERIOD = 3         # top-of-page watchlist: stocks shown for each of the 3 longer RS periods
+WATCH_MIN_RS = 80.0          # watchlist: RS (that period) at least this
+WATCH_MIN_SHORT = 50.0       # watchlist: 5D RS at least this (short-term strength not rolling over)
+WATCH_MAX_OFF_HIGH = 10.0    # watchlist: price within this % of its 52-week high
 HISTORY = "2y"               # price history to download
 CHUNK = 50                   # tickers per download request
 UNIVERSE_FILE = "universe.txt"
@@ -165,6 +169,7 @@ def rs_values(close_series, bench):
     for name, ln in (("P1", L1), ("P2", L2), ("P3", L3), ("P4", L4)):
         out[name] = pr_at(x, ln, t)
         out[name + "_prev"] = pr_at(x, ln, tp)
+        out["G" + name[1:]] = (x[t] / x[t - ln] - 1.0) * 100.0 if t - ln >= 0 and x[t - ln] > 0 else np.nan
     return out
 
 
@@ -212,6 +217,27 @@ def pick_leaders(sectors, stocks, emerging_only):
                          "Emerging": "*" if c["Emerging"] else ""})
     return pd.DataFrame(rows)
 
+
+
+def pick_watch(stocks):
+    """Top-of-page watchlist: for each of the three longer RS periods, the strongest stocks that are
+    still near their highs and whose 5D RS has not rolled over. Ranked by RS, then by closeness to the 52-week high."""
+    out = {}
+    for col, ln in (("P2", L2), ("P3", L3), ("P4", L4)):
+        c = stocks[(stocks[col] >= WATCH_MIN_RS) & (stocks["P1"] >= WATCH_MIN_SHORT)
+                   & (stocks["OffHigh"] >= -WATCH_MAX_OFF_HIGH)].copy()
+        c = c.sort_values([col, "OffHigh", "G" + col[1:], "P1"], ascending=False).head(WATCH_PER_PERIOD)
+        out[f"{ln}D"] = pd.DataFrame({
+            "Symbol": c["Symbol"].values, "Sector": c["Sector"].values,
+            "RS": c[col].round(1).values, f"{L1}D RS": c["P1"].round(1).values,
+            "Below 52W high %": c["OffHigh"].abs().round(1).values})
+    seen = {}
+    for k, d in out.items():
+        for sym in d["Symbol"]:
+            seen.setdefault(sym, []).append(k)
+    for k, d in out.items():
+        d["Also in"] = [", ".join(x for x in seen[sym] if x != k) for sym in d["Symbol"]]
+    return out
 
 
 # ------------------------------- WEB PAGE -------------------------------
@@ -283,6 +309,43 @@ def _html_table(df, tid, search=False):
     return f'{box}<div class="card"><table id="{tid}"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
+PICKS_CSS = """
+.picks{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px;margin:8px 0 4px}
+.pk{background:#fff;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.08);border-top:4px solid #c4742c;padding:12px 14px}
+.pk h3{margin:0 0 8px;font-size:15px;color:#034a63}
+.pr{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #e6edf0}
+.pr:first-of-type{border-top:0}
+.rk{background:#034a63;color:#fff;border-radius:50%;width:24px;height:24px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex:none}
+.pi{flex:1;min-width:0}.pi b{font-size:15px;color:#1b2b34}.pi small{display:block;color:#5a6b74;font-size:11.5px}
+.pv{text-align:right;font-size:12px;color:#5a6b74}.pv b{display:block;font-size:17px;color:#0a8f3c}
+.bd{display:inline-block;background:#fbf3ea;color:#c4742c;border-radius:10px;padding:1px 7px;font-size:10.5px;font-weight:700;margin-left:4px}
+.none{color:#7a8a93;font-size:13px;padding:6px 0}
+"""
+
+
+def _picks_html(picks):
+    import html as _h
+    if not picks:
+        return ""
+    cards = []
+    for k, d in picks.items():
+        rows = []
+        if d.empty:
+            rows.append('<div class="none">No stock qualifies today.</div>')
+        for i, (_, r) in enumerate(d.iterrows(), 1):
+            also = f'<span class="bd">also {_h.escape(r["Also in"])}</span>' if r["Also in"] else ""
+            rows.append(
+                f'<div class="pr"><div class="rk">{i}</div><div class="pi"><b>{_h.escape(str(r["Symbol"]))}</b>{also}'
+                f'<small>{_h.escape(str(r["Sector"]))}</small></div>'
+                f'<div class="pv"><b>{r["RS"]:.1f}</b>{L1}D RS {r[f"{L1}D RS"]:.0f} &middot; {r["Below 52W high %"]:.1f}% below 52W high</div></div>')
+        cards.append(f'<div class="pk"><h3>{k} RS leaders</h3>{"".join(rows)}</div>')
+    return (f'<h2>Top RS watchlist &#9733;</h2>'
+            f'<p class="note">The strongest stocks on each period: RS of {WATCH_MIN_RS:.0f} or more, {L1}D RS of {WATCH_MIN_SHORT:.0f} or more '
+            f'(short-term strength still intact) and price within {WATCH_MAX_OFF_HIGH:.0f}% of the 52-week high. '
+            f'Ranked by RS, then by closeness to the high, then by RS gain. Candidates to watch, not predictions or recommendations.</p>'
+            f'<div class="picks">{"".join(cards)}</div>')
+
+
 SHARE_CSS = """
 .share{background:#fff;border-bottom:1px solid #e6edf0;padding:8px 28px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;color:#5a6b74}
 .share button{border:0;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;color:#fff;background:#034a63}
@@ -327,19 +390,20 @@ def logo_html():
             '<div class="cap">C A P I T A L</div><div class="tag">Growing Wealth Together</div></div>')
 
 
-def write_html(path, sec_show, strongest, emerging, top_show, all_show, n_universe, last_day, xlsx_href=None):
+def write_html(path, sec_show, strongest, emerging, top_show, all_show, n_universe, last_day, xlsx_href=None, picks=None):
     ist = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
     stamp = f"{ist:%d %b %Y, %I:%M %p} IST"
     brand = logo_html()
     dl = (f'<br><a href="{xlsx_href}" style="color:#034a63">Download Excel</a>' if xlsx_href else "")
     page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>MAK Capital - RS Scan vs {BENCH_NAME}</title>
-<style>{HTML_CSS}{SHARE_CSS}</style></head><body>
+<style>{HTML_CSS}{SHARE_CSS}{PICKS_CSS}</style></head><body>
 <div class="band">{brand}
 <div class="meta"><b>Relative Strength Scan vs {BENCH_NAME}</b><br>Data up to {last_day:%d %b %Y} &middot; {n_universe} stocks scanned<br>Updated {stamp}</div></div>
 <div class="sign">Mandarr A Kashikar | MAK Capital</div>
 {SHARE_HTML}
 <main>
+{_picks_html(picks)}
 <h2>Sectors ranked by {L2}D RS</h2>
 <p class="note">Green = strong (80 or more), red = weak (below 39). &#9733; = emerging ({L2}D at least {EMG_SHORT_MIN:.0f}, {L4}D at most {EMG_LONG_MAX:.0f}). Rank chg = places moved in the last {LOOKBACK} bars. Click any heading to sort.</p>
 {_html_table(sec_show, "t_sec")}
@@ -399,6 +463,8 @@ def main():
             skipped.append(sym)
             continue
         r = rs_values(s, bench)
+        hi = float(s.iloc[-252:].max())
+        r["OffHigh"] = (float(s.iloc[-1]) / hi - 1.0) * 100.0 if hi > 0 else np.nan
         r.update({"Symbol": sym, "Sector": sec})
         srows.append(r)
     stocks = add_rank_delta(pd.DataFrame(srows))
@@ -445,6 +511,7 @@ def main():
     # ---- leaders ----
     strongest = pick_leaders(sectors, stocks, emerging_only=False)
     emerging = pick_leaders(sectors, stocks, emerging_only=True)
+    picks = pick_watch(stocks)
 
     # ---- show ----
     sec_show = sectors[["Sector", "Source", "P1", "P2", "P3", "P4", "RankChg", "Emerging"]].copy()
@@ -459,6 +526,11 @@ def main():
     print(strongest.to_string(index=False) if not strongest.empty else "None qualify.")
     print("\n=== EMERGING SECTOR LEADERS (short-term strong, long-term still low) ===")
     print(emerging.to_string(index=False) if not emerging.empty else "No emerging sector leader right now.")
+
+    print("\n=== TOP RS WATCHLIST (near highs, strong RS, short-term intact) ===")
+    for k, d in picks.items():
+        print(f"-- {k} --")
+        print(d.to_string(index=False) if not d.empty else "None qualify.")
 
     top_stocks = stocks.sort_values("P2", ascending=False).head(25)
     top_show = top_stocks[["Symbol", "Sector", "P2", "P3", "P4", "RankChg", "Emerging"]].copy()
@@ -491,6 +563,9 @@ def main():
 
     def save_xlsx(path):
         with pd.ExcelWriter(path, engine="openpyxl") as xw:
+            pd.concat([d.assign(Period=k) for k, d in picks.items()], ignore_index=True)[
+                ["Period", "Symbol", "Sector", "RS", f"{L1}D RS", "Below 52W high %", "Also in"]
+            ].to_excel(xw, sheet_name="Top RS watchlist", index=False)
             sec_show.to_excel(xw, sheet_name="Sectors", index=False)
             strongest.to_excel(xw, sheet_name="Strongest leaders", index=False)
             emerging.to_excel(xw, sheet_name="Emerging leaders", index=False)
@@ -501,9 +576,9 @@ def main():
         os.makedirs(os.path.join(OUT_DIR, "archive"), exist_ok=True)
         save_xlsx(os.path.join(OUT_DIR, "MAK_RS_Scan_latest.xlsx"))
         args = (sec_show, strongest, emerging, top_html, all_show, len(stocks), last_day)
-        write_html(os.path.join(OUT_DIR, "index.html"), *args, xlsx_href="MAK_RS_Scan_latest.xlsx")
+        write_html(os.path.join(OUT_DIR, "index.html"), *args, xlsx_href="MAK_RS_Scan_latest.xlsx", picks=picks)
         write_html(os.path.join(OUT_DIR, "archive", f"MAK_RS_Scan_{day}.html"), *args,
-                   xlsx_href="../MAK_RS_Scan_latest.xlsx")
+                   xlsx_href="../MAK_RS_Scan_latest.xlsx", picks=picks)
         print(f"\nSaved to {OUT_DIR}: index.html, archive/MAK_RS_Scan_{day}.html, MAK_RS_Scan_latest.xlsx")
     else:  # on your PC
         out_name = f"MAK_RS_Scan_{day}.xlsx"
@@ -517,7 +592,7 @@ def main():
         html_name = out_name.replace(".xlsx", ".html")
         try:
             write_html(html_name, sec_show, strongest, emerging, top_html, all_show, len(stocks), last_day,
-                       xlsx_href=out_name)
+                       xlsx_href=out_name, picks=picks)
             print(f"Saved web page: {html_name}  (double-click it to open in your browser)")
         except Exception as e:  # the page is a bonus: never lose the Excel because of it
             print("Could not write the web page:", e)
